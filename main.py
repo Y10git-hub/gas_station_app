@@ -51,8 +51,8 @@ def search(
 	query = f"""
 	[out:json];
 	(
-		node["amenity"="fuel"](around:3000,{latitude},{longitude});
-		way["amenity"="fuel"](around:3000,{latitude},{longitude});
+		node["amenity"="fuel"](around:1500,{latitude},{longitude});
+		way["amenity"="fuel"](around:1500,{latitude},{longitude});
 	);
 	out center;
 	"""
