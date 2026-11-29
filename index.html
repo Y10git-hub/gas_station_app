@@ -1,116 +1,347 @@
+
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="UTF-8">
-    <title>ガソリンスタンド検索</title>
-    <link rel="manifest" href="/manifest.json">
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 700px;
-            margin: 20px auto;
-            padding: 0 15px;
-            background-color: #f5f5f5;
-        }
+	<meta charset="UTF-8">
+	<title>ガソリンスタンド検索</title>
+	<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+	<style>
+		body {
+			font-family: Arial, sans-serif;
+			max-width: 700px;
+			margin: 20px auto;
+			padding: 0 15px;
+			background-color: #f5f5f5;
+		}
 
-        h1 {
-            text-align: center;
-            font-size: 28px;
-        }
+		h1 {
+			text-align: center;
+			font-size: 28px;
+		}
 
-        #address {
-            width: 100%;
-            padding: 12px;
-            box-sizing: border-box;
-            font-size: 16px;
-            margin-bottom: 10px;
-        }
+		#address {
+			width: 100%;
+			padding: 12px;
+			box-sizing: border-box;
+			font-size: 16px;
+			margin-bottom: 10px;
+		}
 
-        button {
-            width: 100%;
-            padding: 12px;
-            font-size: 16px;
-            cursor: pointer;
-        }
+		button {
+			width: 100%;
+			padding: 12px;
+			font-size: 16px;
+			cursor: pointer;
+		}
 
-        .station {
-            background-color: white;
-            padding: 20px;
-            margin-top: 20px;
-            border-radius: 10px;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-        }
+		.station {
+			background-color: white;
+			padding: 20px;
+			margin-top: 20px;
+			border-radius: 10px;
+			box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+		}
 
-        .station h3 {
-            margin-top: 0;
-        }
+		.station h3 {
+			margin-top: 0;
+		}
 
-        .price {
-            margin-top: 10px;
-        }
-    </style>
-    
+		.price {
+			margin-top: 10px;
+		}
+
+		#map {
+			height: 400px;
+			width: 100%;
+			margin-top: 20px;
+		}
+	</style>
 </head>
 
 <body>
+	<h1>ガソリンスタンド検索</h1>
+	<input type="text" id="address" placeholder="住所を入力してください">
+	<div>
+	<label>
+		<input type="checkbox" id="selfFilter">
+		セルフサービスのみ
+	</label>
+	<br>
+	<label>
+		<input type="checkbox" id="carWashFilter">
+		洗車設備あり
+	</label>
+	<br>
+	<label>
+		<input type="checkbox" id="cashFilter">
+		現金払い対応
+	</label>
+	<br>
+	<label>
+		<input type="checkbox" id="visaFilter">
+		Visaカード対応
+	</label>
+	</div>
+	<button onclick="search()">検索</button>
+	<button onclick="showCurrentLocation()">現在地に切り替え</button>
+	<div id="map"></div>
+	<div id="result"></div>
+	
+	<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+	<script>
+		let map;
+		let markers = [];
+		let currentMarker;
+		let watchId;
+		let lastSearchLatitude = null;
+		let lastSearchLongitude = null;
+		let lastSearchTime = 0;
+		
+		function initMap(latitude, longitude) {
+			if (!map) {
+				map = L.map('map').setView([latitude, longitude], 14);
 
-    <h1>ガソリンスタンド検索</h1>
+				L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+					attribution: '&copy; OpenStreetMap contributors'
+				}).addTo(map);
+			} else {
+				map.setView([latitude, longitude], 14);
+			}
 
-    <input type="text" id="address" placeholder="住所を入力してください">
+			markers.forEach(marker => map.removeLayer(marker));
+			markers = [];
+		}
+		
+		function calculateDistance(lat1, lon1, lat2, lon2) {
+			const R = 6371000;
 
-    <button onclick="search()">検索</button>
+			const dLat = (lat2 - lat1) * Math.PI / 180;
+			const dLon = (lon2 - lon1) * Math.PI / 180;
 
-    <div id="result"></div>
+			const a =
+				Math.sin(dLat / 2) ** 2 +
+				Math.cos(lat1 * Math.PI / 180) *
+				Math.cos(lat2 * Math.PI / 180) *
+				Math.sin(dLon / 2) ** 2;
 
-    <script>
+			const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
-        async function search() {
+			return R * c;
+		}
 
-            const address = document.getElementById("address").value;
+		function showCurrentLocation() {
+			if (watchId !== null && watchId !== undefined) {
+				navigator.geolocation.clearWatch(watchId);
+				watchId = null;
+			}
 
-            const response = await fetch(
-                "/search?address=" + encodeURIComponent(address)
-            );
+			lastSearchLatitude = null;
+			lastSearchLongitude = null;
+			lastSearchTime = 0;
 
-            const data = await response.json();
 
-            const result = document.getElementById("result");
+			if (!navigator.geolocation) {
+				alert("このブラウザでは位置情報を取得できません");
+				return;
+			}
 
-            result.innerHTML = "";
+			navigator.geolocation.getCurrentPosition(
+				position => {
+					const latitude = position.coords.latitude;
+					const longitude = position.coords.longitude;
+	
+					if (!map) {
+						initMap(latitude, longitude);
+					}		
+					
+					if (currentMarker) {
+						currentMarker.setLatLng([latitude, longitude]);
+						map.panTo([latitude, longitude]);
+					} else {
+						currentMarker = L.circleMarker([latitude, longitude], {
+							radius: 8,
+							color: "blue",
+							fillColor: "blue",
+							fillOpacity: 1
+						}).addTo(map);
 
-            if (data.message) {
+						currentMarker.bindPopup("現在地");
+					}
+					const now = Date.now();
 
-                const p = document.createElement("p");
+					if (lastSearchLatitude === null) {
+						lastSearchLatitude = latitude;
+						lastSearchLongitude = longitude;
+						lastSearchTime = now;
+					
+						search(latitude, longitude);
+					} else {
+						const distance = calculateDistance(
+							lastSearchLatitude,
+							lastSearchLongitude,
+							latitude,
+							longitude
+						);
+					
+						if (distance >= 200 || now - lastSearchTime >= 60000) {
+							lastSearchLatitude = latitude;
+							lastSearchLongitude = longitude;
+							lastSearchTime = now;
+						
+							search(latitude, longitude);
+						}
+					}
+					currentMarker.bindPopup("現在地").openPopup();
+				},
+				error => {
+					alert("現在地を取得できませんでした。位置情報の利用を許可してください");
+				}
+			);
+		}	
 
-                p.textContent = data.message;
+		async function search(latitude = null, longitude = null) {
+			const address = document.getElementById("address").value;
+			const result = document.getElementById("result");
+				
+			if (latitude === null || longitude === null) {
+				if (watchId !== undefined && watchId !== null) {
+					navigator.geolocation.clearWatch(watchId);
+					watchId = null;
+				}
+			}
+			
+			result.innerHTML = "";
+					
+			result.textContent = "検索しています...";
+					
+			if (latitude === null || longitude === null) {
+				if (address.trim() === "") {
+					result.textContent = "住所を入力してください";
+					return;
+				}
+			}
+			const selfFilter = document.getElementById("selfFilter").checked;
+			const carWashFilter = document.getElementById("carWashFilter").checked;
+			const cashFilter = document.getElementById("cashFilter").checked;
+			const visaFilter = document.getElementById("visaFilter").checked;
 
-                result.appendChild(p);
+			result.textContent = "検索しています...";
 
-                return;
-            }
+			try {
+				let url;
 
-            for (const station of data) {
+				if (latitude === null || longitude === null) {
+					url = "/search?address=" + encodeURIComponent(address);
+				} else {
+					url = `/search?latitude=${latitude}&longitude=${longitude}`;
+				}
 
-                const div = document.createElement("div");
+				const response = await fetch(url);
 
-                div.innerHTML =
-                    "<h3>" + station.name + "</h3>" +
-                    "<p>距離：" + station.distance + " m</p>" +
-                    "<p>レギュラー：" +(station.regular ?? "情報なし") +" 円/L</p>" +
-                    "<p>ハイオク：" +(station.high_octane ?? "情報なし") +" 円/L</p>" +
-                    "<p>軽油：" +(station.diesel ?? "情報なし") +" 円/L</p>" +
-                    "<hr>";
+				const data = await response.json();
+				result.innerHTML = "";
 
-                result.appendChild(div);
-            }
-        }
+				if (data.message) {
+					const p = document.createElement("p");
+					p.textContent = data.message;
+					result.appendChild(p);
+					return;
+				}
 
-    </script>
-    <script>
-        if ("serviceWorker" in navigator) {
-            navigator.serviceWorker.register("/sw.js");
-        }
-    </script>
+				initMap(data.latitude, data.longitude);
+				const filteredStations = data.stations.filter(station => {
+					if (selfFilter && station.self_service !== "yes") return false;
+					if (carWashFilter && station.car_wash !== "yes") return false;
+					if (cashFilter && station.cash !== "yes") return false;
+					if (visaFilter && station.visa !== "yes") return false;
+
+					return true;
+				});
+
+				if (filteredStations.length === 0) {
+					const p = document.createElement("p");
+					p.textContent = "周辺にガソリンスタンドが見つかりませんでした";
+					result.appendChild(p);
+					return;
+				}
+
+				for (const station of filteredStations) {
+					const marker = L.marker([
+						station.latitude,
+						station.longitude
+					]).addTo(map);
+
+					marker.bindPopup(
+						"<b>" + station.name + "</b>" +
+						"<br>距離：" + station.distance + "m" +
+						"<br>営業時間：" + station.opening_hours +
+						"<br>サービス：" +
+								(station.self_service === "yes" ? "セルフサービス" :
+								station.self_service === "no" ? "フルサービス" : "情報なし") +
+						"<br>洗車設備：" +
+							(station.car_wash === "yes" ? "あり" :
+							station.car_wash === "no" ? "なし" : "情報なし") +
+						"<br>現金：" +
+							(station.cash === "yes" ? "対応" :
+							station.cash === "no" ? "非対応" : "情報なし") +
+						"<br>Visa：" +
+							(station.visa === "yes" ? "対応" :
+							station.visa === "no" ? "非対応" : "情報なし")
+					);
+
+					markers.push(marker);
+
+					const div = document.createElement("div");
+					div.style.cursor = "pointer";
+
+					div.addEventListener("click", () => {
+						map.setView(	
+							[station.latitude, station.longitude],
+							16
+						);
+						marker.openPopup();
+					});
+
+					div.innerHTML =
+						"<h3>" + station.name + "</h3>" +
+						"<p>距離：" + station.distance + " m</p>" +
+						"<p>営業時間：" + station.opening_hours + "</p>" +
+						"<p>サービス：" +
+							(station.self_service === "yes" ? "セルフサービス" :
+							station.self_service === "no" ? "フルサービス" : "情報なし") +
+						"</p>" +
+						"<p>洗車設備：" +
+							(station.car_wash === "yes" ? "あり" :
+							station.car_wash === "no" ? "なし" : "情報なし") +
+						"</p>" +
+						"<p>支払い方法：</p>" +
+						"<p>現金：" + (station.cash === "yes" ? "対応" : station.cash === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>Visa：" + (station.visa === "yes" ? "対応" : station.visa === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>Mastercard：" + (station.mastercard === "yes" ? "対応" : station.mastercard === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>JCB：" + (station.jcb === "yes" ? "対応" : station.jcb === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>American Express：" + (station.amex === "yes" ? "対応" : station.amex === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>PayPay：" + (station.paypay === "yes" ? "対応" : station.paypay === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>Suica：" + (station.suica === "yes" ? "対応" : station.suica === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<p>楽天ペイ：" + (station.rakuten_pay === "yes" ? "対応" : station.rakuten_pay === "no" ? "非対応" : "情報なし") + "</p>" +
+						"<hr>";
+
+					result.appendChild(div);
+				}
+			} catch (error) {
+				const p = document.createElement("p");
+				p.textContent = "検索中にエラーが発生しました";
+				result.appendChild(p);
+				console.error(error);
+			}
+		}
+	</script>
+
+	<script>
+		showCurrentLocation();
+		if ("serviceWorker" in navigator) {
+			navigator.serviceWorker.register("/sw.js");
+		}
+	</script>
 
 </body>
 </html>
