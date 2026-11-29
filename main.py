@@ -47,7 +47,7 @@ def search(
 		longitude = float(data[0]["lon"])
 
 	# Overpass APIで周辺のガソリンスタンドを検索
-	overpass_url = "https://overpass-api.de/api/interpreter"
+	overpass_url = "https://overpass.kumi.systems/api/interpreter"
 	query = f"""
 	[out:json];
 	(
