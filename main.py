@@ -62,7 +62,7 @@ def search(
 			overpass_url,
 			data={"data": query},
 			headers=headers,
-			timeout=60
+			timeout=300
 		)
 		if response.status_code == 200:
 			break
